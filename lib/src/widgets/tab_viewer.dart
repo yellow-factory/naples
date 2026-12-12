@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:material_ui/material_ui.dart';
@@ -109,6 +110,11 @@ class TabCollection extends ChangeNotifier {
   final List<TabItem> _items = [];
   final _selectionItemOrderIndexes = <int>[];
 
+  /// A stack instead of tabs (see [TabViewer.stacked]): the current item is
+  /// always the last one. Selecting an item, or adding one whose identity is
+  /// already open, closes the items above it ([popTo]).
+  bool stacked = false;
+
   TabItem? get currentItem {
     if (currentIndex == null) return null;
     if (_items.isEmpty) return null;
@@ -136,6 +142,15 @@ class TabCollection extends ChangeNotifier {
       select(existing);
       return existing;
     }
+    // A new page on a stack goes on top of the current one: anything left
+    // above it is closed first (there is none when the stack is only pushed
+    // and popped).
+    if (stacked && currentIndex != null && currentIndex! < _items.length - 1) {
+      unawaited(popTo(_items[currentIndex!]).then((popped) {
+        if (popped) add(tab);
+      }));
+      return tab;
+    }
     var newIndex = _items.length;
     _items.add(tab);
     tab.tabCollection = this;
@@ -155,7 +170,28 @@ class TabCollection extends ChangeNotifier {
   void select(TabItem tab) {
     final index = _items.indexOf(tab);
     if (index == -1) return;
+    if (stacked) {
+      unawaited(popTo(tab));
+      return;
+    }
     notifyIndexChange(index);
+  }
+
+  /// Closes, from the top down, every item above [tab], asking each one's
+  /// [TabItem.onBeforeClose]; [tab] is then the current item. False when an
+  /// item refused to close (the ones above it are closed already) or [tab]
+  /// is not in this collection.
+  Future<bool> popTo(TabItem tab) async {
+    if (!_items.contains(tab)) return false;
+    while (_items.isNotEmpty && _items.last != tab) {
+      final top = _items.last;
+      await remove(top);
+      if (_items.contains(top)) return false;
+    }
+    final index = _items.indexOf(tab);
+    if (index == -1) return false;
+    notifyIndexChange(index);
+    return true;
   }
 
   Future<void> remove(TabItem tab) async {
@@ -221,7 +257,18 @@ class _TabViewerScope extends InheritedWidget {
 
 class TabViewer extends StatefulWidget {
   final FunctionOf1<Widget, Widget> builder;
-  const TabViewer({super.key, required this.builder});
+
+  /// Shows the items as a stack of pages rather than tabs: no tab bar, only
+  /// the current item (the others keep their state offstage), and adding an
+  /// item opens it over the current one. [stackHeaderBuilder] draws what goes
+  /// above the page (a way back), from the collection.
+  final bool stacked;
+
+  /// Above the current page when [stacked]; rebuilt whenever the collection
+  /// or the current item changes. Null draws nothing.
+  final Widget? Function(BuildContext context, TabCollection collection)? stackHeaderBuilder;
+
+  const TabViewer({super.key, required this.builder, this.stacked = false, this.stackHeaderBuilder});
 
   @override
   State<TabViewer> createState() => TabViewerState();
@@ -239,6 +286,7 @@ class TabViewerState extends State<TabViewer> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    tabCollection.stacked = widget.stacked;
     tabCollection.addListener(_changeTabController);
     _tabController = TabController(vsync: this, length: tabCollection.length, initialIndex: 0);
     _tabController.addListener(notifyIndexChange);
@@ -282,6 +330,9 @@ class TabViewerState extends State<TabViewer> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.stacked) {
+      return _TabViewerScope(tabbingViewerState: this, child: widget.builder(_buildStack(context)));
+    }
     return _TabViewerScope(
       tabbingViewerState: this,
       child: widget.builder(
@@ -310,6 +361,39 @@ class TabViewerState extends State<TabViewer> with TickerProviderStateMixin {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildStack(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([tabCollection, ?tabCollection.currentItem]),
+      builder: (context, _) {
+        final items = tabCollection.items;
+        final index = tabCollection.currentIndex ?? 0;
+        final header = widget.stackHeaderBuilder?.call(context, tabCollection);
+        return Column(
+          children: [
+            ?header,
+            Expanded(
+              child: IndexedStack(
+                index: items.isEmpty ? null : index.clamp(0, items.length - 1),
+                sizing: StackFit.expand,
+                children: [
+                  for (final (i, e) in items.indexed)
+                    KeyedSubtree(
+                      key: e._bodyKey,
+                      // Offstage pages keep their state but neither tick nor take focus.
+                      child: TickerMode(
+                        enabled: i == index,
+                        child: TabItemScope(tabItem: e, child: e.body),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

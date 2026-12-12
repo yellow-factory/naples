@@ -53,4 +53,48 @@ void main() {
     tabs.select(tab('c'));
     expect(tabs.currentItem, a);
   });
+
+  group('stacked', () {
+    test('select closes the pages above, top first, and stops at a refusal', () async {
+      final tabs = TabCollection()..stacked = true;
+      final closed = <String>[];
+      final a = tabs.add(tab('a'));
+      final b = tabs.add(TabItem(body: const SizedBox(), identity: 'b', onBeforeClose: () async {
+        closed.add('b');
+        return false;
+      }));
+      tabs.add(TabItem(body: const SizedBox(), identity: 'c', onBeforeClose: () async {
+        closed.add('c');
+        return true;
+      }));
+
+      expect(await tabs.popTo(a), isFalse);
+      expect(closed, ['c', 'b']);
+      expect(tabs.items.map((t) => t.identity), ['a', 'b']);
+      expect(tabs.currentItem, same(b));
+    });
+
+    test('adding an identity already open goes back to it', () async {
+      final tabs = TabCollection()..stacked = true;
+      final a = tabs.add(tab('a'));
+      tabs.add(tab('b'));
+      tabs.add(tab('c'));
+
+      final result = tabs.add(tab('a'));
+      await pumpEventQueue();
+
+      expect(result, same(a));
+      expect(tabs.items, [a]);
+      expect(tabs.currentItem, same(a));
+    });
+
+    test('closing the top page shows the one below', () async {
+      final tabs = TabCollection()..stacked = true;
+      tabs.add(tab('a'));
+      final b = tabs.add(tab('b'));
+      tabs.add(tab('c'));
+      await tabs.removeCurrent();
+      expect(tabs.currentItem, same(b));
+    });
+  });
 }
