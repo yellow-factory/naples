@@ -268,7 +268,17 @@ class TabViewer extends StatefulWidget {
   /// or the current item changes. Null draws nothing.
   final Widget? Function(BuildContext context, TabCollection collection)? stackHeaderBuilder;
 
-  const TabViewer({super.key, required this.builder, this.stacked = false, this.stackHeaderBuilder});
+  /// The tab bar's height, divider included. Null keeps the bar at most 41
+  /// px; a value fixes it, so the bar can line up with a header beside it.
+  final double? tabBarHeight;
+
+  const TabViewer({
+    super.key,
+    required this.builder,
+    this.stacked = false,
+    this.stackHeaderBuilder,
+    this.tabBarHeight,
+  });
 
   @override
   State<TabViewer> createState() => TabViewerState();
@@ -339,7 +349,9 @@ class TabViewerState extends State<TabViewer> with TickerProviderStateMixin {
         Column(
           children: [
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 41),
+              constraints: widget.tabBarHeight == null
+                  ? const BoxConstraints(maxHeight: 41)
+                  : BoxConstraints.tightFor(height: widget.tabBarHeight),
               child: TabBar(
                 controller: _tabController,
                 tabs: tabCollection.items.map<Widget>((x) => _getTab(x)).toList(),
